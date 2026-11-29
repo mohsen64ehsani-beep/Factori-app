@@ -47,15 +47,22 @@ async function completeAuthRedirect(rawUrl) {
   if (authError) throw new Error(authError);
 
   const code = params.get('code');
-  if (!code) throw new Error('لینک تأیید معتبر نیست یا کد ورود در آن وجود ندارد.');
-  if (handledAuthCodes.has(code)) return true;
-  handledAuthCodes.add(code);
+  const accessToken = fragment.get('access_token');
+  const refreshToken = fragment.get('refresh_token');
+  const callbackKey = code || (accessToken && refreshToken ? accessToken.slice(0, 24) : '');
+  if (!callbackKey) throw new Error('لینک تأیید معتبر نیست یا اطلاعات ورود در آن وجود ندارد.');
+  if (handledAuthCodes.has(callbackKey)) return true;
+  handledAuthCodes.add(callbackKey);
   try {
-    unwrap(await client.auth.exchangeCodeForSession(code));
+    if (code) {
+      unwrap(await client.auth.exchangeCodeForSession(code));
+    } else {
+      unwrap(await client.auth.setSession({ access_token: accessToken, refresh_token: refreshToken }));
+    }
     emitAuthCallback({ success: true });
     return true;
   } catch (error) {
-    handledAuthCodes.delete(code);
+    handledAuthCodes.delete(callbackKey);
     throw error;
   }
 }
