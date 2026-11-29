@@ -22,6 +22,29 @@ const client = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
   }
 });
 
+function normalizeSignupEmail(value) {
+  return String(value || '')
+    .normalize('NFKC')
+    .replace(/[\\u200B-\\u200D\\u2060\\uFEFF]/g, '')
+    .replace(/[\\u00A0\\u2000-\\u200A\\u202F\\u205F]/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function isValidSignupEmail(value) {
+  if (!value || value.length > 254 || /[\\s\\u0000-\\u001F\\u007F]/.test(value)) return false;
+  const parts = value.split('@');
+  if (parts.length !== 2) return false;
+  const [local, domain] = parts;
+  if (!local || local.length > 64 || local.startsWith('.') || local.endsWith('.') || local.includes('..')) return false;
+  if (!/^[a-z0-9.!#$%&'*+\\/=?^_`{|}~-]+$/i.test(local)) return false;
+  if (!domain || domain.length > 253 || !domain.includes('.')) return false;
+  const labels = domain.split('.');
+  return labels.every(label => label.length > 0 && label.length <= 63
+    && /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i.test(label))
+    && /^[a-z]{2,63}$/i.test(labels[labels.length - 1]);
+}
+
 function unwrap(result) {
   if (result?.error) throw result.error;
   return result?.data;
@@ -158,8 +181,8 @@ const api = {
     return unwrap(await client.auth.signInWithPassword({ email: String(email || '').trim(), password }));
   },
   async resendSignupConfirmation(email) {
-    const normalizedEmail = String(email || '').trim();
-    if (!normalizedEmail) throw new Error('نشانی ایمیل برای ارسال دوباره مشخص نیست.');
+    const normalizedEmail = normalizeSignupEmail(email);
+    if (!isValidSignupEmail(normalizedEmail)) throw new Error('نشانی ایمیل معتبر نیست. لطفاً آدرس را بررسی کنید.');
     return unwrap(await client.auth.resend({
       type: 'signup',
       email: normalizedEmail,
@@ -167,8 +190,14 @@ const api = {
     }));
   },
   async signUp(email, password, displayName) {
+    const normalizedEmail = normalizeSignupEmail(email);
+    if (!isValidSignupEmail(normalizedEmail)) {
+      const error = new Error('نشانی ایمیل معتبر نیست. فاصله یا نویسه اضافی را حذف کنید و قالب ایمیل را بررسی کنید.');
+      error.code = 'email_address_invalid';
+      throw error;
+    }
     const data = unwrap(await client.auth.signUp({
-      email: String(email || '').trim(),
+      email: normalizedEmail,
       password,
       options: {
         data: { display_name: String(displayName || '').trim() },
