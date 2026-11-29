@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>تأیید ایمیل فاکتوری</title>
+  <style>
+    *{box-sizing:border-box}
+    body{margin:0;min-height:100vh;display:grid;place-items:center;padding:22px;background:#f3f5fb;color:#1d2940;font-family:Tahoma,Arial,sans-serif}
+    main{width:min(100%,480px);background:#fff;border:1px solid #e6eaf1;border-radius:22px;padding:32px 26px;text-align:center;box-shadow:0 18px 55px #1e315012}
+    .logo{font-size:27px;font-weight:900;color:#3154bb}
+    h1{font-size:21px;margin:22px 0 12px}
+    p{font-size:14px;line-height:2.2;color:#64748b}
+    button,a{display:inline-block;border:0;border-radius:13px;padding:14px 24px;background:#3154bb;color:#fff;text-decoration:none;font:700 15px Tahoma;cursor:pointer;margin-top:14px;width:100%}
+    button:disabled{opacity:.6;cursor:wait}
+    .muted{font-size:12px;color:#94a3b8}
+    .error{color:#b42318!important}
+    .success{color:#087443!important}
+  </style>
+</head>
+<body>
+  <main>
+    <div class="logo">فاکتوری</div>
+    <h1 id="heading">تأیید نشانی ایمیل</h1>
+    <p id="message">برای فعال‌سازی حساب، دکمه زیر را انتخاب کنید. باز شدن این صفحه به‌تنهایی لینک تأیید را مصرف نمی‌کند.</p>
+    <button id="confirm" type="button">تأیید ایمیل و ورود به فاکتوری</button>
+    <p id="status" class="muted">این مرحله فقط پس از انتخاب دکمه انجام می‌شود.</p>
+    <a id="open-app" href="#" hidden>باز کردن فاکتوری</a>
+  </main>
+<script>
+(() => {
+  const endpoint = 'https://rtlwztotaolbnjdtsjqy.supabase.co/functions/v1/confirm-email';
+  const params = new URLSearchParams(location.search);
+  const tokenHash = params.get('token_hash') || '';
+  const type = params.get('type') || '';
+  const button = document.getElementById('confirm');
+  const heading = document.getElementById('heading');
+  const message = document.getElementById('message');
+  const status = document.getElementById('status');
+  const openApp = document.getElementById('open-app');
+
+  if (!tokenHash || tokenHash.length > 2048 || !['email','signup','invite','recovery','magiclink','email_change'].includes(type)) {
+    button.disabled = true;
+    message.textContent = 'پیوند تأیید ناقص یا نامعتبر است. از صفحه ورود فاکتوری، ایمیل تأیید تازه درخواست کنید.';
+    message.className = 'error';
+    status.textContent = '';
+    return;
+  }
+
+  button.addEventListener('click', async () => {
+    if (button.disabled) return;
+    button.disabled = true;
+    button.textContent = 'در حال تأیید ایمیل…';
+    status.textContent = 'لطفاً چند لحظه صبر کنید.';
+    try {
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token_hash: tokenHash, type })
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result.access_token || !result.refresh_token) {
+        throw new Error(result.message || 'تأیید ایمیل انجام نشد.');
+      }
+
+      const deepLinkParams = new URLSearchParams({
+        access_token: result.access_token,
+        refresh_token: result.refresh_token,
+        token_type: result.token_type || 'bearer',
+        expires_in: String(result.expires_in || 3600)
+      });
+      const deepLink = 'com.factori.app://auth/callback#' + deepLinkParams.toString();
+
+      heading.textContent = 'ایمیل شما تأیید شد';
+      message.textContent = 'حساب شما فعال شد. اکنون فاکتوری را باز کنید تا وارد حساب شوید.';
+      message.className = 'success';
+      status.textContent = 'اگر برنامه به‌صورت خودکار باز نشد، دکمه زیر را انتخاب کنید.';
+      openApp.href = deepLink;
+      openApp.hidden = false;
+      button.hidden = true;
+      location.href = deepLink;
+    } catch (error) {
+      heading.textContent = 'تأیید ایمیل انجام نشد';
+      const expired = /expired|invalid|otp_expired/i.test(String(error.message || ''));
+      message.textContent = expired
+        ? 'این پیوند قبلاً استفاده شده یا اعتبار آن تمام شده است. از صفحه ورود، درخواست پیوند تازه کنید.'
+        : 'در تأیید ایمیل مشکلی پیش آمد. اتصال اینترنت را بررسی کنید و دوباره تلاش کنید.';
+      message.className = 'error';
+      status.textContent = 'برای جلوگیری از مصرف ناخواسته پیوند، تا زمان رفع خطا صفحه را نبندید.';
+      button.textContent = 'تلاش دوباره';
+      button.disabled = false;
+    }
+  });
+})();
+</script>
+</body>
+</html>
