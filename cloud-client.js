@@ -157,6 +157,15 @@ const api = {
   async signIn(email, password) {
     return unwrap(await client.auth.signInWithPassword({ email: String(email || '').trim(), password }));
   },
+  async resendSignupConfirmation(email) {
+    const normalizedEmail = String(email || '').trim();
+    if (!normalizedEmail) throw new Error('نشانی ایمیل برای ارسال دوباره مشخص نیست.');
+    return unwrap(await client.auth.resend({
+      type: 'signup',
+      email: normalizedEmail,
+      options: { emailRedirectTo: FACTOORI_AUTH_REDIRECT_URL }
+    }));
+  },
   async signUp(email, password, displayName) {
     const data = unwrap(await client.auth.signUp({
       email: String(email || '').trim(),
