@@ -1,6 +1,6 @@
 name: Build Android APK
 # Trigger dedicated 1.2.63 email confirmation fix build
-# Email confirmation fix: scanner-safe interstitial and session handoff
+# Email confirmation fix: scanner-safe interstitial, session handoff, and resend action
 # Factori 1.2.63: scanner-safe email verification and Capacitor deep-link session handoff
 
 concurrency:
