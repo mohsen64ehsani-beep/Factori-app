@@ -87,9 +87,25 @@ Deno.serve(async (req: Request) => {
     const tokenHash = incoming.searchParams.get("token_hash") || "";
     const type = incoming.searchParams.get("type") || "";
     if (!tokenHash || tokenHash.length > 2048 || !allowedTypes.has(type)) {
-      return new Response("پیوند تأیید ناقص یا نامعتبر است.", { status: 400, headers });
+      return new Response("پیوند تأیید ناقص یا نامعتبر است.", {
+        status: 400,
+        headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" },
+      });
     }
-    return new Response(page(tokenHash, type), { status: 200, headers });
+
+    // Supabase Edge Functions rewrite text/html responses to text/plain.
+    // Serve the confirmation UI from GitHub Pages and keep this function as a JSON API.
+    const destination = new URL("https://mohsen64ehsani-beep.github.io/Factori-app/confirm-email.html");
+    destination.searchParams.set("token_hash", tokenHash);
+    destination.searchParams.set("type", type);
+    return new Response(null, {
+      status: 302,
+      headers: {
+        "location": destination.toString(),
+        "cache-control": "no-store, no-cache, must-revalidate, max-age=0",
+        "referrer-policy": "no-referrer",
+      },
+    });
   }
 
   if (req.method === "POST") {
