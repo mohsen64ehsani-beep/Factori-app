@@ -95,7 +95,7 @@ Deno.serve(async (req: Request) => {
 
     // Supabase Edge Functions rewrite text/html responses to text/plain.
     // Serve the confirmation UI from GitHub Pages and keep this function as a JSON API.
-    const destination = new URL("https://mohsen64ehsani-beep.github.io/Factori-app/confirm-email.html");
+    const destination = new URL("https://factoori.ir/email-confirmation/");
     destination.searchParams.set("token_hash", tokenHash);
     destination.searchParams.set("type", type);
     return new Response(null, {
