@@ -1019,6 +1019,15 @@ const DEMO_BLOCKED=new Set(['advnew','advsave','advdelete','advbarcode','advbarc
 ]);
 // Handle the two splash actions in capture phase so WebView bubbling/delegated handlers cannot swallow them.
 document.addEventListener('click',e=>{
+ const b=e.target?.closest?.('#ov [data-a="cloudRegister"]');
+ if(!b)return;
+ e.preventDefault();e.stopPropagation();e.stopImmediatePropagation?.();
+ try{
+  if(typeof A?.cloudRegister!=='function')throw new Error('مسیر ثبت‌نام بارگذاری نشده است');
+  Promise.resolve(A.cloudRegister(b.dataset.id,b)).catch(error=>{console.error('[Factoori signup click]',error);toast('شروع ثبت‌نام ناموفق بود: '+(error?.message||'خطای داخلی'))});
+ }catch(error){console.error('[Factoori signup click]',error);toast('امکان شروع ثبت‌نام وجود ندارد: '+(error?.message||'خطای داخلی'))}
+},true);
+document.addEventListener('click',e=>{
  const b=e.target?.closest?.('#app [data-a="start"], #app [data-a="demo"]');
  if(!b)return;
  e.preventDefault();e.stopPropagation();e.stopImmediatePropagation?.();
