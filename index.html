@@ -474,11 +474,11 @@ function showCloudAuth(mode='login'){
  $('ov').className='on';$('ov').scrollTop=0;setTimeout(()=>$('cloudEmail')?.focus(),60);
 }
 let cloudAuthMode='login',cloudAuthSubscription=null,cloudLoading=false,cloudSignupInFlight=false;
+let cloudSessionInitPromise=null,cloudSessionInitialized=false,cloudLogoutInFlight=false,appStartPromise=null,biometricLoginPromise=null;
 async function loadCloudBusinesses(){
  const api=window.FactooriCloud;
  if(!api||!cloudSession?.user?.id||!cloudSchemaReady){
-  cloudBusinesses=[];
-  cloudActiveBusinessId='';
+  cloudBusinesses=[];cloudActiveBusinessId='';
   try{localStorage.removeItem('factoori:active-business')}catch(e){}
   if(!demoMode)resetCloudBusinessContext();
   return;
@@ -491,14 +491,36 @@ async function loadCloudBusinesses(){
   throw error;
  }
  businessScopedMode=true;
- // Never silently switch a user's active business. A stale or foreign ID is
- // cleared and the user must explicitly choose from the membership list.
+ // Restore the only business automatically after sign-out/sign-in. The previous
+ // release cleared this selection on logout, which made a valid paid entitlement
+ // look like the free plan even though the server still had the permanent license.
  if(!cloudBusinesses.some(x=>x.id===cloudActiveBusinessId)){
   cloudActiveBusinessId='';
-  try{localStorage.removeItem('factoori:active-business')}catch(e){}
+  let preferredBusinessId='';
+  if(cloudBusinesses.length===1){
+   preferredBusinessId=cloudBusinesses[0].id;
+  }else if(cloudBusinesses.length>1&&typeof api.getEntitlements==='function'){
+   const paid=[];
+   for(const business of cloudBusinesses){
+    try{
+     const entitlement=await api.getEntitlements(business.id);
+     const validPlan=entitlement?.plan_status==='premium'||entitlement?.plan_status==='trial';
+     const notExpired=!entitlement?.expires_at||Date.parse(entitlement.expires_at)>Date.now();
+     if(entitlement?.is_premium===true&&validPlan&&notExpired)paid.push(business.id);
+    }catch(error){console.warn('[Factoori entitlement discovery]',business.id,error)}
+   }
+   if(paid.length===1)preferredBusinessId=paid[0];
+  }
+  if(preferredBusinessId){
+   cloudActiveBusinessId=preferredBusinessId;
+   try{localStorage.setItem('factoori:active-business',preferredBusinessId)}catch(e){}
+  }else{
+   try{localStorage.removeItem('factoori:active-business')}catch(e){}
+  }
  }
  if(cloudActiveBusinessId&&!demoMode){
-  try{activateBusinessLocalDatabase(cloudActiveBusinessId);scheduleBusinessSync(900)}catch(e){cloudActiveBusinessId='';try{localStorage.removeItem('factoori:active-business')}catch(_){}resetCloudBusinessContext();console.warn('[Factoori local business database]',e)}
+  try{activateBusinessLocalDatabase(cloudActiveBusinessId);scheduleBusinessSync(900)}
+  catch(e){cloudActiveBusinessId='';try{localStorage.removeItem('factoori:active-business')}catch(_){}resetCloudBusinessContext();console.warn('[Factoori local business database]',e)}
  }else if(!demoMode){
   resetCloudBusinessContext();
  }
@@ -527,7 +549,10 @@ async function finishCloudAccountLogin(session){
  cloudSchemaReady=await api.getClientHealth();await loadCloudBusinesses();await loadSmsSettingsForCurrentAccount();
  $('ov').className='';lock=false;lk='in';go('home');
 }
-async function initCloudSession(){
+function initCloudSession(){
+ if(cloudSessionInitialized)return Promise.resolve();
+ if(cloudSessionInitPromise)return cloudSessionInitPromise;
+ cloudSessionInitPromise=(async()=>{
  const api=window.FactooriCloud;if(!api)return;
  try{
   const initialSession=await api.getSession();
@@ -560,6 +585,7 @@ async function initCloudSession(){
     await loadCloudBusinesses();
     await loadSmsSettingsForCurrentAccount();
    }else if(previousSession){
+    if(cloudLogoutInFlight){cloudSession=null;cloudSchemaReady=false;cloudBusinesses=[];cloudActiveBusinessId='';return;}
     restoreLocalDataAfterCloudSession(true);
     await loadSmsSettingsForCurrentAccount();
     await refreshLicenseStatus(false);
@@ -808,7 +834,15 @@ async function exp(k){
 const BA=()=>window.FactooriNativeBiometric||(window.Capacitor&&window.Capacitor.isNativePlatform&&window.Capacitor.isNativePlatform()?window.Capacitor.Plugins?.NativeBiometric:null);
 const bioAsk=()=>{const B=BA();if(!B?.verifyIdentity)throw new Error('سرویس اثر انگشت در این نسخه بارگذاری نشده است');return B.verifyIdentity({reason:'تأیید هویت',title:'فاکتوری',subtitle:'اثر انگشت خود را تأیید کنید',negativeButtonText:'لغو'});};
 async function bioOn(){const B=BA();if(!B)return false;try{const i=await B.isAvailable();if(!i.isAvailable){toast('اثر انگشتی روی گوشی ثبت نشده است');return false}await bioAsk();db.bio='native';save();return true}catch(e){return false}}
-async function bioLogin(){const B=BA();if(!B?.verifyIdentity)return false;try{const available=await B.isAvailable();if(!available?.isAvailable)return false;await bioAsk();return true}catch(e){console.warn('[Factoori biometric unlock]',e);return false}}
+async function bioLogin(){
+ if(biometricLoginPromise)return biometricLoginPromise;
+ biometricLoginPromise=(async()=>{
+  const B=BA();if(!B?.verifyIdentity)return false;
+  try{const available=await B.isAvailable();if(!available?.isAvailable)return false;await bioAsk();return true}
+  catch(e){console.warn('[Factoori biometric unlock]',e);return false}
+ })();
+ try{return await biometricLoginPromise}finally{biometricLoginPromise=null}
+}
 function readChequeImage(t){if(denyDemo())return;const fl=t.files&&t.files[0];if(!fl)return;if(!fl.type||!fl.type.startsWith('image/'))return toast('فقط فایل تصویری انتخاب کن');const rd=new FileReader();rd.onerror=()=>toast('خواندن تصویر چک ناموفق بود');rd.onload=()=>{const im=new Image();im.onerror=()=>toast('تصویر چک معتبر نیست');im.onload=()=>{const max=1200,scale=Math.min(1,max/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=Math.round(im.width*scale);c.height=Math.round(im.height*scale);c.getContext('2d').drawImage(im,0,0,c.width,c.height);D.chequeImage=c.toDataURL('image/jpeg',.72);render();toast('تصویر چک به فرم اضافه شد')};im.src=rd.result};rd.readAsDataURL(fl)}
 function img(t,k){if(denyDemo())return;const fl=t.files[0];if(!fl)return;const r=new FileReader();r.onerror=()=>toast('خواندن فایل ممکن نشد');r.onload=()=>{const im=new Image();im.onerror=()=>toast('تصویر معتبر نیست');im.onload=()=>{const m=k=='lg'?240:320,s=Math.min(1,m/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=Math.round(im.width*s);c.height=Math.round(im.height*s);c.getContext('2d').drawImage(im,0,0,c.width,c.height);db[k]=c.toDataURL('image/png');save();render();toast('ثبت شد')};im.src=r.result};r.readAsDataURL(fl)}
 const nd=x=>({no:String(db.seq+1),dt:today(),cid:'',items:[{pid:'',q:'1',p:''}],ds:'',tx:'',...x});
@@ -869,7 +903,26 @@ cloudSyncNow:()=>{if(!cloudSchemaReady||!localDbBusinessId)return toast('ابت�
 cloudLogin:async()=>{const api=window.FactooriCloud,email=$('cloudEmail')?.value||'',password=$('cloudPassword')?.value||'';if(!email.trim()||!password)return toast('ایمیل و رمز عبور را وارد کنید');try{cloudLoading=true;await api.signIn(email,password);try{sessionStorage.removeItem('factoori:signup-pending-email');localStorage.removeItem('factoori:signup-pending-email')}catch(_){}const signedInSession=await api.getSession();await finishCloudAccountLogin(signedInSession);toast('ورود به حساب مشترک موفق بود')}catch(e){if(e?.code==='email_not_confirmed')toast('ابتدا ایمیل خود را از طریق لینک تأیید فعال کنید.');else toast('ورود ناموفق: '+(e.message||'خطای ارتباط'))}finally{cloudLoading=false}},
 cloudRegister:async()=>{if(cloudLoading||cloudSignupInFlight)return;const api=window.FactooriCloud;if(cloudSession?.user?.id){toast('برای ساخت حساب جدید، ابتدا از حساب فعلی خارج شوید');return}const email=$('cloudEmail')?.value||'',password=$('cloudPassword')?.value||'',name=$('cloudDisplayName')?.value||'',signupEmail=String(email).normalize('NFKC').replace(/[\u200B-\u200D\u2060\uFEFF]/g,'').replace(/[\u00A0\u2000-\u200A\u202F\u205F]/g,' ').trim().toLowerCase();if(!name.trim()||!signupEmail||password.length<8)return toast('نام، ایمیل و رمز حداقل ۸ کاراکتری را وارد کنید');if(!/^[^\s@]+@[^\s@]+\.[a-z]{2,63}$/i.test(signupEmail)||signupEmail.length>254||signupEmail.split('@').length!==2||signupEmail.includes('..'))return toast('قالب ایمیل معتبر نیست؛ فاصله یا نویسه اضافی را حذف و آدرس را بررسی کنید.');try{if(localStorage.getItem('factoori:signup-pending-email')===signupEmail||sessionStorage.getItem('factoori:signup-pending-email')===signupEmail){$('ov').innerHTML=`<div class="picker-shell"><div class="picker-top"><div class="r"><b style="flex:1">درخواست تأیید قبلاً ثبت شده</b><button class="b s" data-a="cloudClose">بستن</button></div></div><div class="c" style="text-align:center;padding:24px 18px"><div style="font-size:42px;margin-bottom:10px">📩</div><h2 style="margin:0 0 12px">حساب شما ساخته شده است</h2><p style="line-height:2">برای همین ایمیل قبلاً درخواست تأیید ارسال شده؛ حساب دیگری نسازید.</p><b dir="ltr" style="display:block;overflow-wrap:anywhere;margin:8px 0 18px">${esc(signupEmail)}</b><p class="page-note">اگر ایمیل قبلی نرسیده یا منقضی شده، می‌توانید همین‌جا درخواست ارسال مجدد بدهید.</p><button class="b w100" data-a="cloudResendConfirmation" data-email="${esc(signupEmail)}">ارسال دوباره ایمیل تأیید</button><button class="b s w100" data-a="cloudAuthMode" data-id="login">بازگشت به ورود</button></div></div>`;$('ov').className='on';$('ov').scrollTop=0;return}}catch(_){}try{cloudSignupInFlight=true;cloudLoading=true;const signupButton=document.querySelector('[data-a="cloudRegister"]');if(signupButton){signupButton.disabled=true;signupButton.textContent='در حال ارسال ایمیل تأیید…'}try{localStorage.setItem('factoori:signup-pending-email',signupEmail);sessionStorage.setItem('factoori:signup-pending-email',signupEmail)}catch(_){}const result=await api.signUp(signupEmail,password,name);const registeredSession=result.session||await api.getSession();if(registeredSession){rememberCloudEmail(registeredSession.user?.email);if(cloudSession?.user?.id!==registeredSession.user?.id){isolateLocalDataForCloudSession();cloudSession=registeredSession}try{localStorage.removeItem('factoori:signup-pending-email');sessionStorage.removeItem('factoori:signup-pending-email')}catch(_){}cloudSchemaReady=await api.getClientHealth();await loadCloudBusinesses();$('ov').className='';if(lock&&lk==='auth'){lock=false;lk='in';go('home')}else render();toast('حساب ساخته شد؛ اکنون می‌توانید کسب‌وکار خود را ایجاد کنید')}else{try{localStorage.setItem('factoori:signup-pending-email',signupEmail);sessionStorage.setItem('factoori:signup-pending-email',signupEmail)}catch(_){}$('ov').innerHTML=`<div class="picker-shell"><div class="picker-top"><div class="r"><b style="flex:1">ثبت‌نام با موفقیت انجام شد</b><button class="b s" data-a="cloudClose">بستن</button></div></div><div class="c" style="text-align:center;padding:24px 18px"><div style="font-size:42px;margin-bottom:10px">📩</div><h2 style="margin:0 0 12px">فقط یک مرحله تا فعال‌سازی حساب باقی مانده!</h2><p style="line-height:2">لینک تأیید حساب به این آدرس ارسال شد:</p><b dir="ltr" style="display:block;overflow-wrap:anywhere;margin:8px 0 18px">${esc(email.trim())}</b><div class="page-note" style="text-align:right;line-height:2">۱. صندوق ورودی ایمیل خود را باز کنید.<br>۲. ایمیل «تأیید ثبت‌نام در فاکتوری» را پیدا کنید و روی لینک تأیید بزنید.<br>۳. با زدن لینک تأیید، برنامه فاکتوری باز می‌شود و حساب شما فعال خواهد شد.</div><p style="color:var(--danger,#b45309);font-weight:700;line-height:1.9;margin:16px 0 20px">تا زمانی که ایمیل را تأیید نکرده‌اید، دوباره ثبت‌نام نکنید. حساب شما ساخته شده و نیازی به ساخت حساب دیگری نیست.</p><button class="b w100" data-a="cloudResendConfirmation" data-email="${esc(signupEmail)}">ارسال دوباره ایمیل تأیید</button><button class="b s w100" data-a="cloudAuthMode" data-id="login">بازگشت به ورود</button></div></div>`;$('ov').className='on';$('ov').scrollTop=0}}catch(e){const timedOut=e?.status===504||e?.code==='request_timeout'||/context deadline exceeded|timeout|504/i.test(e?.message||'');if(timedOut){try{localStorage.setItem('factoori:signup-pending-email',signupEmail);sessionStorage.setItem('factoori:signup-pending-email',signupEmail)}catch(_){}$('ov').innerHTML=`<div class="picker-shell"><div class="picker-top"><div class="r"><b style="flex:1">درخواست ثبت‌نام دریافت شد</b><button class="b s" data-a="cloudClose">بستن</button></div></div><div class="c" style="text-align:center;padding:24px 18px"><div style="font-size:42px;margin-bottom:10px">📩</div><h2>پاسخ سرویس ایمیل با تأخیر مواجه شد</h2><p style="line-height:2">ممکن است ایمیل تأیید ارسال شده باشد. صندوق ورودی و پوشه هرزنامه را بررسی کنید.</p><b dir="ltr" style="display:block;overflow-wrap:anywhere;margin:8px 0 18px">${esc(email.trim())}</b><p style="color:var(--danger,#b45309);font-weight:700;line-height:1.9">لطفاً فعلاً ثبت‌نام را تکرار نکنید؛ ممکن است چند حساب و چند ایمیل تأیید ساخته شود. پس از دریافت ایمیل، لینک را باز کنید تا برنامه فاکتوری حساب شما را فعال کند.</p><button class="b w100" data-a="cloudResendConfirmation" data-email="${esc(signupEmail)}">ارسال دوباره ایمیل تأیید</button><button class="b s w100" data-a="cloudAuthMode" data-id="login">بازگشت به ورود</button></div></div>`;$('ov').className='on';$('ov').scrollTop=0}else{const canRetrySignup=['weak_password','email_address_invalid','validation_failed','signup_disabled','captcha_failed'].includes(e?.code);if(canRetrySignup){try{localStorage.removeItem('factoori:signup-pending-email');sessionStorage.removeItem('factoori:signup-pending-email')}catch(_){}toast(e?.code==='email_address_invalid'||e?.code==='validation_failed'?'قالب ایمیل توسط سرویس تأیید نشد؛ آدرس را بررسی کنید و فاصله یا نویسه نامرئی را حذف کنید.':'ثبت‌نام ناموفق: '+(e.message||'اطلاعات ثبت‌نام را بررسی کنید'))}else{try{localStorage.setItem('factoori:signup-pending-email',signupEmail);sessionStorage.setItem('factoori:signup-pending-email',signupEmail)}catch(_){}if(e?.code==='user_already_exists'||e?.code==='email_exists'||/already registered|already exists|user_already_exists|email_exists/i.test(String(e?.message||''))){try{localStorage.removeItem('factoori:signup-pending-email');sessionStorage.removeItem('factoori:signup-pending-email')}catch(_){}toast('این ایمیل قبلاً در فاکتوری ثبت‌نام شده است؛ از بخش ورود استفاده کنید.')}else if(e?.code==='over_email_send_rate_limit')toast('ارسال ایمیل موقتاً محدود شده است؛ درخواست قبلی را تکرار نکنید و صندوق ورودی را بررسی کنید.');else toast('وضعیت درخواست ثبت‌نام مشخص نیست؛ ممکن است ایمیل ارسال شده باشد. برای جلوگیری از ارسال تکراری، دوباره ثبت‌نام نکنید و صندوق ورودی را بررسی کنید.')}}}finally{cloudLoading=false;cloudSignupInFlight=false;const signupButton=document.querySelector('[data-a="cloudRegister"]');if(signupButton){signupButton.disabled=false;signupButton.textContent='ساخت حساب'}}},
 cloudContinue:async()=>{if(!cloudSession)return toast('ابتدا وارد حساب شوید');if(lock&&lk==='auth'){lock=false;lk='in';go('home');toast('ورود به فاکتوری موفق بود')}},
-cloudLogout:async()=>{if(!confirm('از حساب خارج شوید؟ برای ورود با ایمیل دیگر باید دوباره وارد حساب شوید.'))return;try{if(localDbBusinessId){try{localStorage.setItem(businessDatabaseStorageKey(localDbBusinessId),JSON.stringify(db))}catch(e){throw new Error('ذخیره اطلاعات کسب‌وکار ناموفق بود')}}await window.FactooriCloud.signOut();restoreLocalDataAfterCloudSession(false);try{localStorage.removeItem(LAST_AUTH_EMAIL_KEY)}catch(e){}delete db.bio;save();cloudSession=null;cloudSchemaReady=false;lock=true;lk='auth';cloudAuthMode='login';render();toast('از حساب خارج شدید؛ اکنون می‌توانید با ایمیل دیگری وارد شوید')}catch(e){toast('خروج ناموفق: '+(e.message||''))}},
+cloudLogout:async()=>{
+ if(cloudLogoutInFlight)return;
+ if(!window.confirm('از حساب خارج شوید؟ برای ورود با ایمیل دیگر باید دوباره وارد حساب شوید.'))return;
+ cloudLogoutInFlight=true;
+ const button=document.querySelector('[data-a="cloudLogout"]');
+ if(button){button.disabled=true;button.textContent='در حال خروج…'}
+ try{
+  if(localDbBusinessId){
+   try{localStorage.setItem(businessDatabaseStorageKey(localDbBusinessId),JSON.stringify(db))}
+   catch(e){throw new Error('ذخیره اطلاعات کسب‌وکار ناموفق بود؛ خروج برای حفظ اطلاعات متوقف شد.')}
+  }
+  await window.FactooriCloud.signOut();
+  restoreLocalDataAfterCloudSession(false);
+  try{localStorage.removeItem(LAST_AUTH_EMAIL_KEY);localStorage.removeItem('factoori:active-business')}catch(e){}
+  delete db.bio;save();cloudSession=null;cloudSchemaReady=false;cloudBusinesses=[];cloudActiveBusinessId='';
+  lock=true;lk='auth';cloudAuthMode='login';render();
+  toast('از حساب خارج شدید؛ اکنون می‌توانید با ایمیل دیگری وارد شوید');
+ }catch(e){toast('خروج ناموفق: '+(e.message||'خطای نامشخص'))}
+ finally{cloudLogoutInFlight=false}
+},
 cloudRefresh:async()=>{try{cloudSession=await window.FactooriCloud.getSession();cloudSchemaReady=!!cloudSession&&await window.FactooriCloud.getClientHealth();await loadCloudBusinesses();render();toast(cloudSchemaReady?'فهرست کسب‌وکارها به‌روز شد':'ساختار دیتابیس مشترک هنوز فعال نشده است')}catch(e){toast('به‌روزرسانی ناموفق: '+(e.message||''))}},
 cloudCreateBusiness:async()=>{if(!cloudSchemaReady)return toast('دیتابیس مشترک هنوز فعال نشده است');const name=$('cloudBusinessName')?.value||'';if(!name.trim())return toast('نام کسب‌وکار را وارد کنید');try{const id=await window.FactooriCloud.createBusiness(name);await loadCloudBusinesses();if(typeof id==='string'&&cloudBusinesses.some(x=>x.id===id)){activateBusinessLocalDatabase(id);licenseActive=false;cloudActiveBusinessId=id;try{localStorage.setItem('factoori:active-business',id)}catch(e){}await refreshLicenseStatus(false);scheduleBusinessSync(300)}else{cloudActiveBusinessId='';try{localStorage.removeItem('factoori:active-business')}catch(e){}}render();toast('کسب‌وکار مشترک ساخته شد')}catch(e){toast('ساخت کسب‌وکار ناموفق: '+(e.message||''))}},
 cloudSelectBusiness:async id=>{if(!cloudSchemaReady)return;if(id&&!cloudBusinesses.some(x=>x.id===id))return toast('این کسب‌وکار در فهرست عضویت‌های شما نیست');try{if(id)activateBusinessLocalDatabase(id);else clearLocalBusinessSelection();licenseActive=false;cloudActiveBusinessId=id||'';try{if(cloudActiveBusinessId)localStorage.setItem('factoori:active-business',cloudActiveBusinessId);else localStorage.removeItem('factoori:active-business')}catch(e){}await refreshLicenseStatus(false);render();if(id)scheduleBusinessSync(300)}catch(e){toast(e.message||'تغییر کسب‌وکار ناموفق بود')}},
@@ -949,19 +1002,30 @@ licensecheck:async()=>{
   if(button){button.disabled=false;button.textContent='تلاش دوباره برای فعال‌سازی'}
  }
 },
-start:async()=>{
-  if(demoMode){demoMode=false;db=realDb;D={};IV=null;}
-  $('ov').className='';cloudAuthMode='login';lock=true;
-  try{
-   const api=window.FactooriCloud;cloudSession=await api?.getSession()||null;
-   if(cloudSession){
-    rememberCloudEmail(cloudSession.user?.email);markAccountLicenseMode();
-    cloudSchemaReady=await api.getClientHealth();await loadCloudBusinesses();await loadSmsSettingsForCurrentAccount();
-    if(db.bio&&await bioLogin()){lock=false;lk='in';go('home');return}
-    lk='account-lock';render();return;
-   }
-  }catch(e){console.warn('[Factoori startup account]',e);cloudSession=null;cloudSchemaReady=false}
-  lk=rememberedCloudEmail()?'account-lock':'auth';render();
+start:()=>{
+  if(appStartPromise)return appStartPromise;
+  const startButton=document.querySelector('#app [data-a="start"]');
+  if(startButton){startButton.disabled=true;startButton.textContent='در حال آماده‌سازی…'}
+  appStartPromise=(async()=>{
+   if(demoMode){demoMode=false;db=realDb;D={};IV=null;}
+   $('ov').className='';cloudAuthMode='login';lock=true;
+   try{
+    await initCloudSession();
+    const api=window.FactooriCloud;
+    if(!cloudSession&&api)cloudSession=await api.getSession()||null;
+    if(cloudSession){
+     rememberCloudEmail(cloudSession.user?.email);markAccountLicenseMode();
+     if(db.bio&&await bioLogin()){lock=false;lk='in';go('home');return}
+     lk='account-lock';render();return;
+    }
+   }catch(e){console.warn('[Factoori startup account]',e);cloudSession=null;cloudSchemaReady=false}
+   lk=rememberedCloudEmail()?'account-lock':'auth';render();
+  })().catch(error=>{console.error('[Factoori start]',error);toast('شروع برنامه ناموفق بود: '+(error?.message||error))}).finally(()=>{
+   appStartPromise=null;
+   const button=document.querySelector('#app [data-a="start"]');
+   if(button){button.disabled=false;button.textContent='شروع'}
+  });
+  return appStartPromise;
  },
 accountUnlock:async()=>{
  const email=cloudSession?.user?.email||rememberedCloudEmail(),password=$('accountUnlockPassword')?.value||'';
@@ -1104,6 +1168,11 @@ document.addEventListener('change',e=>{const t=e.target,d=t.dataset;if(updateSms
  else if(d.datePart){if(demoMode){denyDemo();return}setJalaliDatePart(d.dateKey,d.datePart,t.value)}
  else if(d.j){if(demoMode){denyDemo();return}const[y,m,dd]=[...t.parentNode.querySelectorAll('select')].map(s=>+s.value),mx=m<7?31:m<12?30:29,g=j2g(y,m,Math.min(dd,mx));D[d.j]=g[0]+'-'+String(g[1]).padStart(2,'0')+'-'+String(g[2]).padStart(2,'0');if(dd>mx)render()}
  else if(d.f){if(demoMode){denyDemo();return}D[d.f]=t.value;if(d.f=='kind'||d.f=='costMode'||d.f=='method'||d.f=='chequeSource'){if($('ov')?.classList.contains('on')&&v.advId)showAdvForm();else render()}}else if(Object.prototype.hasOwnProperty.call(d,'chequeImage')){readChequeImage(t);t.value=''}else if(d.img){img(t,d.img);t.value=''}else if(d.d=='cu')render()});
+ })().catch(error=>{console.warn('[Factoori cloud initialization]',error)}).finally(()=>{
+  cloudSessionInitialized=true;cloudSessionInitPromise=null;
+ });
+ return cloudSessionInitPromise;
+}
 ;initCloudSession();
 function trialRemainingText(expiresAt){
  const ms=Math.max(0,Date.parse(expiresAt)-Date.now());
