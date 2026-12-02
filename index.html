@@ -800,6 +800,19 @@ function readChequeImage(t){if(denyDemo())return;const fl=t.files&&t.files[0];if
 function img(t,k){if(denyDemo())return;const fl=t.files[0];if(!fl)return;const r=new FileReader();r.onerror=()=>toast('خواندن فایل ممکن نشد');r.onload=()=>{const im=new Image();im.onerror=()=>toast('تصویر معتبر نیست');im.onload=()=>{const m=k=='lg'?240:320,s=Math.min(1,m/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=Math.round(im.width*s);c.height=Math.round(im.height*s);c.getContext('2d').drawImage(im,0,0,c.width,c.height);db[k]=c.toDataURL('image/png');save();render();toast('ثبت شد')};im.src=r.result};r.readAsDataURL(fl)}
 const nd=x=>({no:String(db.seq+1),dt:today(),cid:'',items:[{pid:'',q:'1',p:''}],ds:'',tx:'',...x});
 
+let smsSettingsDraftSaveQueue=Promise.resolve(),smsSettingsDraftSaveTimer=null;
+function updateSmsSettingsDraftField(t){
+ const fields={smsApiKey:'apiKey',smsFrom:'fromNumber',smsInvoicePattern:'invoicePattern',smsPaymentPattern:'paymentPattern',smsBrandName:'brandName',smsTestPhone:'testPhone',smsAutoInvoice:'autoInvoice',smsAutoPayment:'autoPayment'};
+ const key=fields[t?.id];if(!key)return false;
+ smsSettings={...smsSettings,[key]:key==='autoInvoice'||key==='autoPayment'?!!t.checked:String(t.value??'')};
+ if(smsSettingsDraftSaveTimer)clearTimeout(smsSettingsDraftSaveTimer);
+ const uid=String(cloudSession?.user?.id||'').trim();
+ if(uid)smsSettingsDraftSaveTimer=setTimeout(()=>{
+  const snapshot={...smsSettings},accountId=uid;
+  smsSettingsDraftSaveQueue=smsSettingsDraftSaveQueue.catch(()=>{}).then(()=>window.FactoriLicenseApi?.saveSmsSettings?.(snapshot,accountId)).catch(e=>console.warn('[Factoori SMS draft autosave]',e));
+ },350);
+ return true;
+}
 async function readSmsForm(){
 const settings={apiKey:$('smsApiKey')?.value.trim()||'',fromNumber:$('smsFrom')?.value.trim()||'',invoicePattern:$('smsInvoicePattern')?.value.trim()||'',paymentPattern:$('smsPaymentPattern')?.value.trim()||'',testPhone:$('smsTestPhone')?.value.trim()||'',brandName:$('smsBrandName')?.value.trim()||'',autoInvoice:!!$('smsAutoInvoice')?.checked,autoPayment:!!$('smsAutoPayment')?.checked};
 if(!settings.apiKey||!settings.fromNumber||!settings.invoicePattern||!settings.paymentPattern)throw new Error('توکن، شماره خط و هر دو کد پترن را کامل کن');
@@ -1045,10 +1058,11 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b
  if(a[0]=='d'&&a!=='demo'&&!b.dataset.s){b.dataset.s=1;const o=b.textContent;b.textContent='تأیید؟';setTimeout(()=>{b.textContent=o;delete b.dataset.s},2500);return}
  A[a]&&A[a](b.dataset.id,b)});
 document.addEventListener('input',e=>{const t=e.target,d=t.dataset;
+ if(updateSmsSettingsDraftField(t))return;
  if(d.d){if(demoMode){denyDemo();return}db[d.d]=t.value;save()}else if(d.f){if(demoMode){denyDemo();return}D[d.f]=t.value;if(v.t=='invf')upd()}
  else if(d.r!=null){if(demoMode){denyDemo();return}D.items[d.r][d.k]=t.value;upd()}else if(d.sr!=null){if(demoMode){denyDemo();return}D.sitems[d.sr][d.sk]=t.value;}
  else if(t.id=='q'||t.id=='pickerSearch'||t.id==='expenseSearch'||t.id==='creditorSearch')document.querySelectorAll((t.id==='expenseSearch'?'#expenseRows':t.id==='creditorSearch'?'#app':'#'+(t.id==='q'?'app':'ov'))+' [data-s]').forEach(r=>r.hidden=!r.dataset.s.toLowerCase().includes(t.value.toLowerCase()))});
-document.addEventListener('change',e=>{const t=e.target,d=t.dataset;if(t.hasAttribute('data-cloud-business')){A.cloudSelectBusiness(t.value);return}
+document.addEventListener('change',e=>{const t=e.target,d=t.dataset;if(updateSmsSettingsDraftField(t))return;if(t.hasAttribute('data-cloud-business')){A.cloudSelectBusiness(t.value);return}
  if(d.img&&demoMode){denyDemo();t.value='';return}
  if(d.d&&demoMode){denyDemo();return}
  if(d.r!=null&&d.k=='pid'){if(demoMode){denyDemo();return}const p=db.prod.find(x=>x.id==t.value),r=D.items[d.r];r.pid=t.value;if(p){r.n=p.n;r.b=p.buy;r.p=p.sell}render()}
