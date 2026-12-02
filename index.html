@@ -484,22 +484,15 @@ async function loadCloudBusinesses(){
   return;
  }
  try{cloudBusinesses=await api.listBusinesses(cloudSession.user.id)}
- catch(error){
-  // A failed membership request is not proof that the user has no businesses.
-  // Preserve the current selection and local database; only a successful
-  // membership response may invalidate an active business.
-  throw error;
- }
+ catch(error){throw error}
  businessScopedMode=true;
- // Restore the only business automatically after sign-out/sign-in. The previous
- // release cleared this selection on logout, which made a valid paid entitlement
- // look like the free plan even though the server still had the permanent license.
+ // Restore the only business automatically after sign-out/sign-in. A cleared
+ // business selection previously made a still-active permanent license appear free.
  if(!cloudBusinesses.some(x=>x.id===cloudActiveBusinessId)){
   cloudActiveBusinessId='';
   let preferredBusinessId='';
-  if(cloudBusinesses.length===1){
-   preferredBusinessId=cloudBusinesses[0].id;
-  }else if(cloudBusinesses.length>1&&typeof api.getEntitlements==='function'){
+  if(cloudBusinesses.length===1)preferredBusinessId=cloudBusinesses[0].id;
+  else if(cloudBusinesses.length>1&&typeof api.getEntitlements==='function'){
    const paid=[];
    for(const business of cloudBusinesses){
     try{
@@ -514,16 +507,12 @@ async function loadCloudBusinesses(){
   if(preferredBusinessId){
    cloudActiveBusinessId=preferredBusinessId;
    try{localStorage.setItem('factoori:active-business',preferredBusinessId)}catch(e){}
-  }else{
-   try{localStorage.removeItem('factoori:active-business')}catch(e){}
-  }
+  }else try{localStorage.removeItem('factoori:active-business')}catch(e){}
  }
  if(cloudActiveBusinessId&&!demoMode){
   try{activateBusinessLocalDatabase(cloudActiveBusinessId);scheduleBusinessSync(900)}
   catch(e){cloudActiveBusinessId='';try{localStorage.removeItem('factoori:active-business')}catch(_){}resetCloudBusinessContext();console.warn('[Factoori local business database]',e)}
- }else if(!demoMode){
-  resetCloudBusinessContext();
- }
+ }else if(!demoMode)resetCloudBusinessContext();
  await refreshLicenseStatus(false);
 }
 function restoreLocalDataAfterCloudSession(saveCurrentBusiness=true){
@@ -553,52 +542,45 @@ function initCloudSession(){
  if(cloudSessionInitialized)return Promise.resolve();
  if(cloudSessionInitPromise)return cloudSessionInitPromise;
  cloudSessionInitPromise=(async()=>{
- const api=window.FactooriCloud;if(!api)return;
- try{
-  const initialSession=await api.getSession();
-  if(initialSession){
-   if(cloudSession?.user?.id!==initialSession.user?.id)isolateLocalDataForCloudSession();
-   cloudSession=initialSession;
-   markAccountLicenseMode();
-   cloudSchemaReady=await api.getClientHealth();
-   await loadCloudBusinesses();
-   await loadSmsSettingsForCurrentAccount();
-  }
- }catch(e){cloudSession=null;cloudSchemaReady=false;console.warn('[Factoori cloud session]',e)}
- if(!cloudAuthSubscription)cloudAuthSubscription=api.onAuthStateChange(async(_event,session)=>{
-  const previousSession=cloudSession;
+  const api=window.FactooriCloud;if(!api)return;
   try{
-   if(session){
-    const accountChanged=!previousSession||previousSession.user?.id!==session.user?.id;
-    if(accountChanged){
-     cloudBusinesses=[];cloudActiveBusinessId='';licenseActive=false;
-     try{localStorage.removeItem('factoori:active-business')}catch(e){}
-     try{isolateLocalDataForCloudSession()}
-     catch(e){cloudSession=null;cloudSchemaReady=false;throw e}
-     cloudSession=session;
-     markAccountLicenseMode();
-     cloudSchemaReady=await api.getClientHealth();
-    }else{
-     cloudSession=session;
-     markAccountLicenseMode();
-    }
-    await loadCloudBusinesses();
-    await loadSmsSettingsForCurrentAccount();
-   }else if(previousSession){
-    if(cloudLogoutInFlight){cloudSession=null;cloudSchemaReady=false;cloudBusinesses=[];cloudActiveBusinessId='';return;}
-    restoreLocalDataAfterCloudSession(true);
-    await loadSmsSettingsForCurrentAccount();
-    await refreshLicenseStatus(false);
-   }else{
-    cloudSession=null;cloudSchemaReady=false;cloudBusinesses=[];cloudActiveBusinessId='';
-    await loadSmsSettingsForCurrentAccount();
+   const initialSession=await api.getSession();
+   if(initialSession){
+    if(cloudSession?.user?.id!==initialSession.user?.id)isolateLocalDataForCloudSession();
+    cloudSession=initialSession;markAccountLicenseMode();
+    cloudSchemaReady=await api.getClientHealth();
+    await loadCloudBusinesses();await loadSmsSettingsForCurrentAccount();
    }
-  }catch(e){console.warn('[Factoori business/session state]',e)}
+  }catch(e){cloudSession=null;cloudSchemaReady=false;console.warn('[Factoori cloud session]',e)}
+  if(!cloudAuthSubscription)cloudAuthSubscription=api.onAuthStateChange(async(_event,session)=>{
+   const previousSession=cloudSession;
+   try{
+    if(session){
+     const accountChanged=!previousSession||previousSession.user?.id!==session.user?.id;
+     if(accountChanged){
+      cloudBusinesses=[];cloudActiveBusinessId='';licenseActive=false;
+      try{localStorage.removeItem('factoori:active-business')}catch(e){}
+      try{isolateLocalDataForCloudSession()}catch(e){cloudSession=null;cloudSchemaReady=false;throw e}
+      cloudSession=session;markAccountLicenseMode();cloudSchemaReady=await api.getClientHealth();
+     }else{cloudSession=session;markAccountLicenseMode()}
+     await loadCloudBusinesses();await loadSmsSettingsForCurrentAccount();
+    }else if(previousSession){
+     if(cloudLogoutInFlight){cloudSession=null;cloudSchemaReady=false;cloudBusinesses=[];cloudActiveBusinessId='';return}
+     restoreLocalDataAfterCloudSession(true);
+     await loadSmsSettingsForCurrentAccount();await refreshLicenseStatus(false);
+    }else{
+     cloudSession=null;cloudSchemaReady=false;cloudBusinesses=[];cloudActiveBusinessId='';
+     await loadSmsSettingsForCurrentAccount();
+    }
+   }catch(e){console.warn('[Factoori business/session state]',e)}
+   if(!lock&&!demoMode)render();
+  });
   if(!lock&&!demoMode)render();
+ })().catch(error=>{console.warn('[Factoori cloud initialization]',error)}).finally(()=>{
+  cloudSessionInitialized=true;cloudSessionInitPromise=null;
  });
- if(!lock&&!demoMode)render();
+ return cloudSessionInitPromise;
 }
-
 const VIEWS={
 home:()=>{const sales=sum(db.inv.map(tot))+sum(db.serviceInv.map(serviceTotal)),cash=sum(db.pay.filter(p=>p.kind==="cash").map(p=>p.amt)),checks=sum(db.pay.filter(p=>p.kind==="cheque"&&p.status==="received").map(p=>p.amt)),pendingChecks=sum(db.pay.filter(p=>p.kind==="cheque"&&p.status!=="received"&&p.status!=="returned").map(p=>p.amt)),pf=sum(db.inv.map(profit))+sum(db.serviceInv.map(serviceProfit))-sum(db.expenses.map(e=>e.amt))-totalWastageCost();const allInv=[...db.inv.map(i=>({...i,_kind:'goods',_date:dateKey(i.dt)})),...db.serviceInv.map(i=>({...i,_kind:'service',_date:dateKey(i.dt)}))].sort((a,b)=>String(b._date).localeCompare(String(a._date))).slice(0,5);const activities=[...db.inv.map(i=>({dt:i.dt,t:"صدور فاکتور کالا #"+i.no,a:tot(i)})),...db.serviceInv.map(i=>({dt:i.dt,t:"صدور فاکتور خدمات #"+i.no,a:serviceTotal(i)})),...db.pay.map(p=>({dt:p.dt,t:p.kind==="cheque"?"دریافت چک":"دریافت نقدی",a:p.amt})),...db.creditorPayments.map(p=>({dt:p.dt,t:"پرداخت به بستانکار",a:p.amount})),...db.expenses.map(e=>({dt:e.dt,t:"هزینه "+e.title,a:e.amt}))].sort((a,b)=>String(dateKey(b.dt)).localeCompare(String(dateKey(a.dt)))).slice(0,5);const upcomingChecks=db.pay.filter(p=>p.kind==='cheque'&&p.status!=='received'&&p.status!=='returned'&&p.cdt&&((new Date(p.cdt+'T00:00:00')-new Date(today()+'T00:00:00'))/86400000)<=7&&((new Date(p.cdt+'T00:00:00')-new Date(today()+'T00:00:00'))/86400000)>=0).length;const lowStockCount=db.prod.filter(p=>num(p.minQty)>0&&num(p.qty)<=num(p.minQty)).length;const debtorCount=db.cust.filter(c=>bal(c.id)>0).length;return `<div class="dash-head"><div><small>داشبورد مدیریت مالی</small><h1>${esc(db.sn||"فاکتوری")}</h1><span>نمای کلی کسب‌وکار شما</span></div><div class="dash-avatar">ف</div></div><div class="hero"><small>فروش ثبت‌شده</small><div class="big">${money(sales)}</div><div class="mini"><div><small>دریافت نقدی</small><b>${money(cash)}</b></div><div><small>چک وصول‌شده</small><b>${money(checks)}</b></div><div><small>چک وصول‌نشده</small><b>${money(pendingChecks)}</b></div></div></div><div class="gs"><div class="st"><small>تعداد فاکتور</small><b>${fa(db.inv.length+db.serviceInv.length)}</b></div><div class="st"><small>طلب از مشتریان</small><b>${money(sum(db.cust.map(c=>Math.max(0,bal(c.id)))))}</b></div><div class="st"><small>بستانکاری ما</small><b>${money(sum(db.creditors.map(c=>creditorBalance(c.id))))}</b></div><div class="st"><small>سود و زیان</small><b style="color:${pf<0?"var(--dg)":"var(--ok)"}">${pf>0?"+":pf<0?"−":""}${money(Math.abs(pf))}</b></div></div><div class="dash-alerts"><button data-a="openpaychecks"><span>🗓️</span><b>${fa(upcomingChecks)}</b><small>چک نزدیک سررسید</small></button><button data-a="opencreditors"><span>👥</span><b>${fa(debtorCount)}</b><small>مشتری بدهکار</small></button><button data-a="advopen" data-id="lowstock"><span>📦</span><b>${fa(lowStockCount)}</b><small>کالای کم‌موجودی</small></button></div><div class="buy-action"><div><b>نسخه کامل فاکتوری</b><small>امکانات حرفه‌ای را فعال کن و محدودیت‌های نسخه رایگان را بردار.</small></div><button data-a="buyoptions">خرید / ارتقا</button></div>${licenseActive?`<div class="license-active-card"><span>✓ لایسنس حرفه‌ای روی این دستگاه فعال است</span></div>`:`<div class="license-entry-card"><div><b>کد لایسنس داری؟</b><small>برای فعال‌کردن امکانات حرفه‌ای، کد خرید را وارد کن.</small></div><button data-a="licenseui">ورود کد لایسنس</button></div>`}<div class="promo-banner"><span class="promo-copy"><small>خدمات طراحی و توسعه</small><b>طراحی سایت و ساخت اپلیکیشن اندروید</b><p>ایده‌ات را به یک وب‌سایت حرفه‌ای یا اپلیکیشن اختصاصی تبدیل کن.</p></span><span class="promo-cta">ثبت سفارش</span></div><a class="promo-link" href="https://factoori.ir/custom-web-app/" target="_blank" rel="noopener">مشاهده خدمات و ثبت سفارش در factoori.ir</a>${licenseActive?'':`<div class="free-quota"><div><b>نسخه رایگان</b><small>سهمیه امروز: ${fa(freeInvoiceUsage())} از ${fa(FREE_DAILY_INVOICE_LIMIT)} فاکتور</small></div><strong>${fa(Math.max(0,FREE_DAILY_INVOICE_LIMIT-freeInvoiceUsage()))} باقی‌مانده</strong></div>`}${licenseActive?`<div class="c"><div class="home-section-head"><div><b>روند فروش هفت روز اخیر</b><small>مجموع فاکتورهای کالا و خدمات</small></div></div><div class="week-chart">${weekChart()}</div></div>`:'<div class="c locked-feature"><b>روند فروش ۷ روزه</b><p class="page-note">این گزارش در نسخه حرفه‌ای فعال است.</p><button class="b w100" data-a="buyoptions">ارتقا به نسخه حرفه‌ای</button></div>'}<div class="qa"><button data-a="newinv"><i>🧾</i>فاکتور جدید</button><button data-a="newpay"><i>💵</i>ثبت دریافت</button><button data-a="newcreditor"><i>🤝</i>ثبت بستانکار</button><button data-a="report"><i>📊</i>گزارش‌ها</button></div><div class="c home-disclosure"><button class="home-toggle" type="button" data-a="togglehomeinvoices" aria-expanded="${homeOpen.invoices?'true':'false'}"><b>آخرین فاکتورها</b><span>۵ مورد آخر</span></button>${homeOpen.invoices?`<div class="home-disclosure-body">${allInv.map(i=>`<div class="li"><div><b>${i._kind==='service'?'خدمات':'کالا'} #${fa(i.no)}</b> ${esc(C(i.cid).n)}<br><small>${dstr(i.dt)} · ${money(i._kind==='service'?serviceTotal(i):tot(i))}</small></div><div class="ac"><button data-a="${i._kind==='service'?'vservice':'vinv'}" data-id="${i.id}">مشاهده</button></div></div>`).join('')||'<p class="em">فاکتوری ثبت نشده است.</p>'}</div>`:''}</div><details class="c home-disclosure"><summary><b>آخرین فعالیت‌ها</b><span>۵ مورد آخر</span></summary><div class="home-disclosure-body">${activities.map(x=>`<div class="li"><div><b>${esc(x.t)}</b><br><small>${dstr(x.dt)}</small></div><b>${money(x.a)}</b></div>`).join('')||'<p class="em">فعالیتی ثبت نشده است.</p>'}</div></details>`},
 inv:()=>`<h1>فاکتورها</h1>${licenseActive?'':`<div class="free-quota"><div><b>سهمیه روزانه نسخه رایگان</b><small>امروز ${fa(freeInvoiceUsage())} از ${fa(FREE_DAILY_INVOICE_LIMIT)} فاکتور استفاده شده</small></div><strong>${fa(Math.max(0,FREE_DAILY_INVOICE_LIMIT-freeInvoiceUsage()))} باقی‌مانده</strong></div>`}<div class="r"><button class="b" data-a="newinv">+ فاکتور کالا</button><button class="b s" data-a="newservice">+ فاکتور خدمات</button></div><div class="c"><h2>فاکتورهای کالا</h2>${invRows(db.inv.slice().reverse())}</div><div class="c"><h2>فاکتورهای خدمات</h2>${db.serviceInv.length?db.serviceInv.slice().reverse().map(i=>`<div class="li"><div><b>خدمات #${fa(i.no)}</b> ${esc(C(i.cid).n)}<br><small>${dstr(i.dt)} · ${money(serviceTotal(i))} · سود ${money(serviceProfit(i))}</small></div><div class="ac"><button data-a="vservice" data-id="${i.id}">مشاهده</button><button data-a="eservice" data-id="${i.id}">ویرایش</button><button class="dg" data-a="dservice" data-id="${i.id}">حذف</button></div></div>`).join(''):'<p class="em">فاکتور خدماتی ثبت نشده است.</p>'}</div>`,
@@ -1168,11 +1150,6 @@ document.addEventListener('change',e=>{const t=e.target,d=t.dataset;if(updateSms
  else if(d.datePart){if(demoMode){denyDemo();return}setJalaliDatePart(d.dateKey,d.datePart,t.value)}
  else if(d.j){if(demoMode){denyDemo();return}const[y,m,dd]=[...t.parentNode.querySelectorAll('select')].map(s=>+s.value),mx=m<7?31:m<12?30:29,g=j2g(y,m,Math.min(dd,mx));D[d.j]=g[0]+'-'+String(g[1]).padStart(2,'0')+'-'+String(g[2]).padStart(2,'0');if(dd>mx)render()}
  else if(d.f){if(demoMode){denyDemo();return}D[d.f]=t.value;if(d.f=='kind'||d.f=='costMode'||d.f=='method'||d.f=='chequeSource'){if($('ov')?.classList.contains('on')&&v.advId)showAdvForm();else render()}}else if(Object.prototype.hasOwnProperty.call(d,'chequeImage')){readChequeImage(t);t.value=''}else if(d.img){img(t,d.img);t.value=''}else if(d.d=='cu')render()});
- })().catch(error=>{console.warn('[Factoori cloud initialization]',error)}).finally(()=>{
-  cloudSessionInitialized=true;cloudSessionInitPromise=null;
- });
- return cloudSessionInitPromise;
-}
 ;initCloudSession();
 function trialRemainingText(expiresAt){
  const ms=Math.max(0,Date.parse(expiresAt)-Date.now());
