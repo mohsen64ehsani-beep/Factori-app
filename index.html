@@ -988,21 +988,33 @@ start:()=>{
   if(appStartPromise)return appStartPromise;
   const startButton=document.querySelector('#app [data-a="start"]');
   if(startButton){startButton.disabled=true;startButton.textContent='در حال آماده‌سازی…'}
+  $('ov').className='';cloudAuthMode='login';lock=true;lk='auth';
+  // Render the account gate before any network/database work. Myket review
+  // devices must be able to open sign-in/sign-up even on slow WebView networks.
+  render();
   appStartPromise=(async()=>{
    if(demoMode){demoMode=false;db=realDb;D={};IV=null;}
-   $('ov').className='';cloudAuthMode='login';lock=true;
    try{
     await initCloudSession();
     const api=window.FactooriCloud;
     if(!cloudSession&&api)cloudSession=await api.getSession()||null;
     if(cloudSession){
      rememberCloudEmail(cloudSession.user?.email);markAccountLicenseMode();
-     if(db.bio&&await bioLogin()){lock=false;lk='in';go('home');return}
-     lk='account-lock';render();return;
+     // Keep the account gate visible; it exposes Continue and account switching.
+     // Do not block or replace the screen with a biometric prompt during startup.
+     lk='auth';render();
+    }else{
+     lk='auth';render();
     }
-   }catch(e){console.warn('[Factoori startup account]',e);cloudSession=null;cloudSchemaReady=false}
-   lk=rememberedCloudEmail()?'account-lock':'auth';render();
-  })().catch(error=>{console.error('[Factoori start]',error);toast('شروع برنامه ناموفق بود: '+(error?.message||error))}).finally(()=>{
+   }catch(e){
+    console.warn('[Factoori startup account]',e);
+    cloudSession=null;cloudSchemaReady=false;lk='auth';render();
+   }
+  })().catch(error=>{
+   console.error('[Factoori start]',error);
+   lk='auth';render();
+   toast('صفحه ورود باز شد، اما بررسی اتصال حساب کامل نشد. اینترنت را بررسی کنید.');
+  }).finally(()=>{
    appStartPromise=null;
    const button=document.querySelector('#app [data-a="start"]');
    if(button){button.disabled=false;button.textContent='شروع'}
